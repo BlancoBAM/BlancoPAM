@@ -1,0 +1,13 @@
+diff --git a/include/linux/log2.h b/include/linux/log2.h
+index b7372d68..3a033c41 100644
+--- a/include/linux/log2.h
++++ b/include/linux/log2.h
+@@ -20,7 +20,7 @@
+  * deal with unrepresentable constant logarithms
+  */
+ #ifdef CONFIG_ARM
+-extern __attribute__((const, noreturn))
++extern __attribute__((const))
+ #endif
+ 
+ int ____ilog2_NaN(void);

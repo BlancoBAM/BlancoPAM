@@ -1,0 +1,8 @@
+*.img
+*.img.xz
+*.7z
+*.log
+orangepi-build/
+a733-patches/
+output/
+README (1).md
