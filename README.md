@@ -56,7 +56,7 @@ The image archives in this directory are **five distinct builds** from **four di
 
 ## Custom Build Details (`6.6_20261121`)
 
-Consolidated from `PAM-rls.txt`, the custom release artifacts break down into three categories:
+The custom release artifacts break down into three categories:
 
 ### 1. Bootable OS Image
 
