@@ -1,0 +1,279 @@
+name: Build DietPi & Armbian (jonas5 Overlays) Images
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_release:
+        description: 'Source GitHub Release tag containing base .img.xz files'
+        required: true
+        default: 'os-images-20261208'
+        type: string
+      publish_release:
+        description: 'Publish built images as a GitHub Release'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-dietpi:
+    name: Build DietPi Trixie Image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xz-utils parted dosfstools e2fsprogs
+
+      - name: Download DietPi base image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work out
+          gh release download "${{ inputs.source_release || 'os-images-20261208' }}" \
+            -R "${{ github.repository }}" \
+            -p "DietPi_OrangePi4Pro-ARMv8-Trixie.img.xz" \
+            -D work
+
+      - name: Customize DietPi image
+        run: |
+          set -euo pipefail
+          BASE_XZ="work/DietPi_OrangePi4Pro-ARMv8-Trixie.img.xz"
+          OUT_IMG="out/DietPi_OrangePi4Pro-ARMv8-Trixie-custom.img"
+          xz -dc -T0 "$BASE_XZ" > "$OUT_IMG"
+
+          LOOP=""
+          MNT="/mnt/dietpi"
+          cleanup() {
+            set +e
+            sync
+            sudo umount -R "$MNT" 2>/dev/null || true
+            if [ -n "$LOOP" ]; then
+              sudo losetup -d "$LOOP" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          LOOP=$(sudo losetup -fP --show "$OUT_IMG")
+          sudo partprobe "$LOOP" || true
+          sleep 2
+          lsblk -f "$LOOP"
+
+          sudo mkdir -p "$MNT"
+          # Mount root (last ext4 partition) and boot if separate
+          ROOT_PART=$(lsblk -ln -o PATH,FSTYPE "$LOOP" | awk '$2=="ext4"{p=$1} END{print p}')
+          BOOT_PART=$(lsblk -ln -o PATH,FSTYPE "$LOOP" | awk '$2=="vfat"{p=$1; exit} END{print p}')
+          if [ -z "$ROOT_PART" ]; then
+            echo "Could not detect ext4 root partition on $LOOP"
+            exit 1
+          fi
+          sudo mount "$ROOT_PART" "$MNT"
+          if [ -n "$BOOT_PART" ] && [ "$BOOT_PART" != "$ROOT_PART" ]; then
+            sudo mkdir -p "$MNT/boot"
+            sudo mount "$BOOT_PART" "$MNT/boot"
+          fi
+
+          # Stage Orange Pi 4 Pro driver packs and board reference files
+          sudo mkdir -p "$MNT/opt/opi4pro-driverpacks"
+          sudo cp -v opi4pro-wifi-driverpack.tar.gz opi4pro-npu-driverpack.tar.gz "$MNT/opt/opi4pro-driverpacks/"
+          if [ -f opi4pro-kali-wifi-ap-driverpack.tar.gz ]; then
+            sudo cp -v opi4pro-kali-wifi-ap-driverpack.tar.gz "$MNT/opt/opi4pro-driverpacks/"
+          fi
+          if [ -f orangepi4pro.csc ]; then
+            sudo cp -v orangepi4pro.csc "$MNT/opt/opi4pro-driverpacks/"
+          fi
+
+          cleanup
+          trap - EXIT
+
+          xz -T0 -6 "$OUT_IMG"
+          (cd out && sha256sum "DietPi_OrangePi4Pro-ARMv8-Trixie-custom.img.xz" > "DietPi_OrangePi4Pro-ARMv8-Trixie-custom.img.xz.sha256")
+          ls -lh out/
+
+      - name: Upload DietPi artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dietpi-image
+          path: |
+            out/DietPi_OrangePi4Pro-ARMv8-Trixie-custom.img.xz
+            out/DietPi_OrangePi4Pro-ARMv8-Trixie-custom.img.xz.sha256
+
+  build-armbian:
+    name: Build Armbian Image with jonas5 Overlays
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            xz-utils parted dosfstools e2fsprogs u-boot-tools device-tree-compiler git
+
+      - name: Clone jonas5 overlay repositories
+        run: |
+          git clone --depth 1 https://github.com/jonas5/Allwinner-A733-kernel.git a733-kernel
+          git clone --depth 1 https://github.com/jonas5/orangepi-4pro-armbian.git opi4pro-armbian
+
+      - name: Download Armbian base image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work out
+          gh release download "${{ inputs.source_release || 'os-images-20261208' }}" \
+            -R "${{ github.repository }}" \
+            -p "Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98.img.xz" \
+            -D work
+
+      - name: Apply jonas5 overlays to Armbian image
+        run: |
+          set -euo pipefail
+          BASE_XZ="work/Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98.img.xz"
+          OUT_NAME="Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98-jonas5-overlay.img"
+          OUT_IMG="out/$OUT_NAME"
+          xz -dc -T0 "$BASE_XZ" > "$OUT_IMG"
+
+          LOOP=""
+          MNT="/mnt/armbian"
+          cleanup() {
+            set +e
+            sync
+            sudo umount -R "$MNT" 2>/dev/null || true
+            if [ -n "$LOOP" ]; then
+              sudo losetup -d "$LOOP" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          LOOP=$(sudo losetup -fP --show "$OUT_IMG")
+          sudo partprobe "$LOOP" || true
+          sleep 2
+          lsblk -f "$LOOP"
+
+          sudo mkdir -p "$MNT"
+          ROOT_PART=$(lsblk -ln -o PATH,FSTYPE "$LOOP" | awk '$2=="ext4"{p=$1} END{print p}')
+          BOOT_PART=$(lsblk -ln -o PATH,FSTYPE "$LOOP" | awk '$2=="vfat"{p=$1; exit} END{print p}')
+          if [ -z "$ROOT_PART" ]; then
+            echo "Could not detect ext4 root partition on $LOOP"
+            exit 1
+          fi
+          sudo mount "$ROOT_PART" "$MNT"
+          if [ -n "$BOOT_PART" ] && [ "$BOOT_PART" != "$ROOT_PART" ]; then
+            sudo mkdir -p "$MNT/boot"
+            sudo mount "$BOOT_PART" "$MNT/boot"
+          fi
+
+          # 1. Apply overlays from jonas5/Allwinner-A733-kernel (boards/orangepi-4-pro)
+          OPI_DIR="a733-kernel/boards/orangepi-4-pro"
+          if [ -d "$OPI_DIR/dtb" ]; then
+            sudo mkdir -p "$MNT/boot/dtb/allwinner" "$MNT/opt/jonas5-overlays/Allwinner-A733-kernel/dtb"
+            sudo cp -v "$OPI_DIR/dtb/"* "$MNT/opt/jonas5-overlays/Allwinner-A733-kernel/dtb/"
+            if [ -f "$MNT/boot/dtb/allwinner/sun60i-a733-orangepi-4-pro.dtb" ]; then
+              sudo cp -n "$MNT/boot/dtb/allwinner/sun60i-a733-orangepi-4-pro.dtb" \
+                "$MNT/boot/dtb/allwinner/sun60i-a733-orangepi-4-pro.dtb.orig" || true
+            fi
+            sudo cp -v "$OPI_DIR/dtb/sun60i-a733-orangepi-4-pro.dtb" "$MNT/boot/dtb/allwinner/"
+          fi
+
+          if [ -d "$OPI_DIR/firmware" ]; then
+            sudo mkdir -p "$MNT/lib/firmware/aic8800D80" "$MNT/lib/firmware/aic8800d80" "$MNT/lib/firmware/powervr"
+            if [ -d "$OPI_DIR/firmware/aic8800D80" ]; then
+              sudo cp -rv "$OPI_DIR/firmware/aic8800D80/"* "$MNT/lib/firmware/aic8800D80/"
+              sudo cp -rv "$OPI_DIR/firmware/aic8800D80/"* "$MNT/lib/firmware/aic8800d80/"
+            fi
+            if [ -d "$OPI_DIR/firmware/powervr" ]; then
+              sudo cp -rv "$OPI_DIR/firmware/powervr/"* "$MNT/lib/firmware/powervr/"
+            fi
+          fi
+
+          if [ -d "$OPI_DIR/scripts" ]; then
+            sudo mkdir -p "$MNT/usr/local/bin" "$MNT/etc/systemd/system" "$MNT/opt/jonas5-overlays/Allwinner-A733-kernel/scripts"
+            sudo cp -rv "$OPI_DIR/scripts/"* "$MNT/opt/jonas5-overlays/Allwinner-A733-kernel/scripts/"
+            if [ -f "$OPI_DIR/scripts/aic8800-start.sh" ]; then
+              sudo install -m 0755 "$OPI_DIR/scripts/aic8800-start.sh" "$MNT/usr/local/bin/aic8800-start.sh"
+            fi
+            if [ -f "$OPI_DIR/scripts/aic8800.service" ]; then
+              sudo install -m 0644 "$OPI_DIR/scripts/aic8800.service" "$MNT/etc/systemd/system/aic8800.service"
+            fi
+          fi
+
+          if [ -f "$OPI_DIR/config/a733Env.txt" ]; then
+            sudo cp -v "$OPI_DIR/config/a733Env.txt" "$MNT/boot/a733Env.txt.jonas5"
+          fi
+          if [ -d "$OPI_DIR/patches" ]; then
+            sudo mkdir -p "$MNT/opt/jonas5-overlays/Allwinner-A733-kernel/patches"
+            sudo cp -rv "$OPI_DIR/patches/"* "$MNT/opt/jonas5-overlays/Allwinner-A733-kernel/patches/"
+          fi
+
+          # 2. Apply overlays from jonas5/orangepi-4pro-armbian
+          if [ -d "opi4pro-armbian/firmware/aic8800d80" ]; then
+            sudo mkdir -p "$MNT/lib/firmware/aic8800d80"
+            sudo cp -rv opi4pro-armbian/firmware/aic8800d80/* "$MNT/lib/firmware/aic8800d80/"
+          fi
+          if [ -f "opi4pro-armbian/firmware/bt-tools/brcm_patchram_plus" ]; then
+            sudo install -m 0755 opi4pro-armbian/firmware/bt-tools/brcm_patchram_plus "$MNT/usr/local/bin/brcm_patchram_plus"
+          fi
+          if [ -d "opi4pro-armbian/config/bootscripts" ]; then
+            sudo mkdir -p "$MNT/opt/jonas5-overlays/orangepi-4pro-armbian/bootscripts"
+            sudo cp -rv opi4pro-armbian/config/bootscripts/* "$MNT/opt/jonas5-overlays/orangepi-4pro-armbian/bootscripts/"
+            if [ -f "opi4pro-armbian/config/bootscripts/boot-sun60iw2.cmd" ]; then
+              sudo cp -v opi4pro-armbian/config/bootscripts/boot-sun60iw2.cmd "$MNT/boot/boot-sun60iw2.cmd.jonas5"
+              sudo mkimage -C none -A arm -T script -d "$MNT/boot/boot-sun60iw2.cmd.jonas5" "$MNT/boot/boot-sun60iw2.scr.jonas5"
+            fi
+          fi
+          sudo mkdir -p "$MNT/opt/jonas5-overlays/orangepi-4pro-armbian"
+          sudo cp -rv opi4pro-armbian/config opi4pro-armbian/patch opi4pro-armbian/scripts \
+            "$MNT/opt/jonas5-overlays/orangepi-4pro-armbian/"
+
+          # 3. Stage BlancoPAM driver packs
+          sudo mkdir -p "$MNT/opt/opi4pro-driverpacks"
+          sudo cp -v opi4pro-wifi-driverpack.tar.gz opi4pro-npu-driverpack.tar.gz "$MNT/opt/opi4pro-driverpacks/"
+          if [ -f opi4pro-kali-wifi-ap-driverpack.tar.gz ]; then
+            sudo cp -v opi4pro-kali-wifi-ap-driverpack.tar.gz "$MNT/opt/opi4pro-driverpacks/"
+          fi
+
+          cleanup
+          trap - EXIT
+
+          xz -T0 -6 "$OUT_IMG"
+          (cd out && sha256sum "${OUT_NAME}.xz" > "${OUT_NAME}.xz.sha256")
+          ls -lh out/
+
+      - name: Upload Armbian overlay artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: armbian-overlay-image
+          path: |
+            out/Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98-jonas5-overlay.img.xz
+            out/Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98-jonas5-overlay.img.xz.sha256
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-dietpi, build-armbian]
+    if: ${{ inputs.publish_release != false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="opi4pro-dietpi-armbian-${{ github.run_number }}"
+          gh release create "$TAG" \
+            -R "${{ github.repository }}" \
+            --title "Orange Pi 4 Pro — DietPi & Armbian (jonas5 Overlays) #${{ github.run_number }}" \
+            --notes 'Built from ${{ inputs.source_release || '\''os-images-20261208'\'' }} base images (DietPi_OrangePi4Pro-ARMv8-Trixie.img.xz and Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98.img.xz with jonas5/Allwinner-A733-kernel and jonas5/orangepi-4pro-armbian overlays).' \
+            release-assets/*
