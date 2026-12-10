@@ -27,10 +27,10 @@ A consolidated reference for the Orange Pi 4 Pro (`sun60iw2`) operating system i
 
 ## Overview
 
-The image archives in this directory are **five distinct builds** from **four different sources** (not the same image in different compression formats):
+The image archives in this directory are **seven distinct builds** from **four different sources** (not the same image in different compression formats):
 
 1. **Custom Build (`6.6_20261121`)** — Built via GitHub Actions using this repository/overlay.
-2. **Official Orange Pi / Xunlong v1.1.0** — Vendor XFCE Desktop and Server releases (`.7z`).
+2. **Official Orange Pi / Xunlong v1.1.0** — Vendor Ubuntu Resolute and Debian Trixie XFCE Desktop and Server releases (`.7z`).
 3. **Armbian Community** — Automated Armbian trunk CLI build (`26.11.0-trunk.130`).
 4. **DietPi** — Ultra-minimal Debian 13 (Trixie) ARMv8 image.
 
@@ -43,6 +43,8 @@ The image archives in this directory are **five distinct builds** from **four di
 | `OrangePi4Pro_resolute_desktop-xfce_linux6.6_20261121.img.xz` | **Custom Build** (GH Actions, Nov 2026) | Ubuntu Resolute + **XFCE Desktop** | `6.6` (vendor/BSP) | 1,524.9 MiB | 7,744.0 MiB (~7.56 GiB) |
 | `Orangepi4pro_1.1.0_ubuntu_resolute_desktop_xfce_linux6.6.98.7z` | **Official Orange Pi (Xunlong)** v1.1.0 (`2026-07-31`) | Ubuntu Resolute + **XFCE Desktop** | `6.6.98` (vendor) | 1,716.4 MiB | ~8,340.0 MiB (~8.14 GiB) |
 | `Orangepi4pro_1.1.0_ubuntu_resolute_server_linux6.6.98.7z` | **Official Orange Pi (Xunlong)** v1.1.0 (`2026-07-31`) | Ubuntu Resolute **Server** (CLI, no GUI) | `6.6.98` (vendor) | 809.8 MiB | ~4,084.0 MiB (~3.99 GiB) |
+| `Orangepi4pro_1.1.0_debian_trixie_desktop_xfce_linux6.6.98.7z` | **Official Orange Pi (Xunlong)** v1.1.0 (`2026-07-31`) | **Debian 13 (Trixie)** + **XFCE Desktop** | `6.6.98` (vendor) | 1,334.6 MiB | 7,016.0 MiB (~6.85 GiB) |
+| `Orangepi4pro_1.1.0_debian_trixie_server_linux6.6.98.7z` | **Official Orange Pi (Xunlong)** v1.1.0 (`2026-07-31`) | **Debian 13 (Trixie)** **Server** (CLI, no GUI) | `6.6.98` (vendor) | 805.5 MiB | 4,220.0 MiB (~4.12 GiB) |
 | `Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98.img.xz` | **Armbian Community** trunk (`26.11.0-trunk.130`) | Ubuntu Resolute **Minimal/CLI** (no GUI) | `6.6.98` (vendor) | 590.3 MiB | 2,880.0 MiB (~2.81 GiB) |
 | `DietPi_OrangePi4Pro-ARMv8-Trixie.img.xz` | **DietPi** official ARMv8 release | **Debian 13 (Trixie)** ultra-minimal CLI | *(ARMv8 release)* | 123.9 MiB | 633.0 MiB |
 
@@ -50,7 +52,8 @@ The image archives in this directory are **five distinct builds** from **four di
 
 - **Custom XFCE vs. Official Orange Pi v1.1.0 XFCE**: Both provide Ubuntu Resolute + XFCE on a 6.6 vendor kernel, but they are separate builds. The custom `.img.xz` is ~7.56 GiB uncompressed (Nov 2026), whereas the official Xunlong `.7z` contains `Orangepi4pro_1.1.0_ubuntu_resolute_desktop_xfce_linux6.6.98.img` (~8.14 GiB, dated `2026-07-31`) alongside its `.img.sha` file.
 - **Official Server vs. Armbian Community CLI**: Both are headless Ubuntu Resolute images on `6.6.98`. Official Server (~3.99 GiB uncompressed) uses Xunlong's `orangepi-build` userspace, while Armbian Community (~2.81 GiB uncompressed) is an Armbian CI trunk build configured via `orangepi4pro.csc` (`KERNEL_TARGET="vendor"`).
-- **DietPi vs. Everything Else**: DietPi is the only **Debian 13 (Trixie)** image here and is stripped down to 633.0 MiB uncompressed for `dietpi-software` provisioning.
+- **Official Orange Pi v1.1.0 Debian Trixie vs. Ubuntu Resolute**: Xunlong's v1.1.0 (`2026-07-31`) `.7z` releases are available in both Ubuntu Resolute and Debian 13 (Trixie) variants for XFCE Desktop and Server, all using the `6.6.98` vendor kernel and `orangepi-build` userspace. Each `.7z` archive contains the `.img` and its `.img.sha` checksum file.
+- **DietPi vs. Official Debian Trixie**: While Official Orange Pi v1.1.0 provides full **Debian 13 (Trixie)** Desktop (~6.85 GiB uncompressed) and Server (~4.12 GiB uncompressed) builds, DietPi is stripped down to 633.0 MiB uncompressed for minimal `dietpi-software` provisioning.
 
 ---
 
