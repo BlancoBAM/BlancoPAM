@@ -270,10 +270,11 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_RELEASE: ${{ inputs.source_release || 'os-images-20261208' }}
         run: |
           TAG="opi4pro-dietpi-armbian-${{ github.run_number }}"
           gh release create "$TAG" \
             -R "${{ github.repository }}" \
             --title "Orange Pi 4 Pro — DietPi & Armbian (jonas5 Overlays) #${{ github.run_number }}" \
-            --notes 'Built from ${{ inputs.source_release || '\''os-images-20261208'\'' }} base images (DietPi_OrangePi4Pro-ARMv8-Trixie.img.xz and Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98.img.xz with jonas5/Allwinner-A733-kernel and jonas5/orangepi-4pro-armbian overlays).' \
+            --notes "Built from ${SOURCE_RELEASE} base images (DietPi_OrangePi4Pro-ARMv8-Trixie.img.xz and Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98.img.xz with jonas5/Allwinner-A733-kernel and jonas5/orangepi-4pro-armbian overlays)." \
             release-assets/*
