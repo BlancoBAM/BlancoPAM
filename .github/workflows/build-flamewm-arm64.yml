@@ -1,0 +1,94 @@
+name: Build FlameWM (ARM64 .deb & Tarball)
+
+on:
+  workflow_dispatch:
+    inputs:
+      flamewm_ref:
+        description: 'FlameWM branch or tag to build'
+        required: true
+        default: 'main'
+        type: string
+      release_tag:
+        description: 'GitHub Release tag to publish under'
+        required: true
+        default: 'flamewm-arm64-latest'
+        type: string
+      publish_release:
+        description: 'Publish .deb, tarball, and SHA256SUMS to GitHub Releases'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-flamewm-arm64:
+    name: "Build FlameWM arm64 (${{ inputs.flamewm_ref || 'main' }})"
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout BlancoPAM
+        uses: actions/checkout@v4
+
+      - name: Checkout FlameWM
+        uses: actions/checkout@v4
+        with:
+          repository: ArkFlame/FlameWM
+          ref: ${{ inputs.flamewm_ref || 'main' }}
+          path: flamewm-src
+
+      - name: Patch aarch64 c_char FFI compatibility
+        working-directory: flamewm-src
+        run: |
+          python3 - <<'PY'
+          p = "crates/flamewm-render-x11/src/app/window_material.rs"
+          with open(p, "r") as f:
+              s = f.read()
+          if "name: *const i8" in s:
+              s = s.replace(
+                  "use std::os::raw::{c_int, c_long, c_uchar, c_ulong};",
+                  "use std::os::raw::{c_char, c_int, c_long, c_uchar, c_ulong};",
+              )
+              s = s.replace("name: *const i8", "name: *const c_char")
+              with open(p, "w") as f:
+                  f.write(s)
+              print("Patched", p)
+          else:
+              print("No patch needed in", p)
+          PY
+
+      - name: Build FlameWM arm64 .deb and Linux tarball (glibc 2.35 baseline)
+        working-directory: flamewm-src
+        run: |
+          chmod +x scripts/build-deb scripts/package scripts/version
+          ./scripts/build-deb
+
+      - name: List built artifacts
+        run: ls -lh flamewm-src/.target/dist/
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: flamewm-arm64-${{ inputs.flamewm_ref || 'main' }}
+          path: flamewm-src/.target/dist/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || 'flamewm-arm64-latest' }}
+          name: "FlameWM ARM64 (${{ inputs.flamewm_ref || 'main' }})"
+          body: |
+            Prebuilt ARM64 (aarch64) Debian package and Linux tarball for FlameWM (`${{ inputs.flamewm_ref || 'main' }}`), built against the Ubuntu 22.04 (`glibc 2.35`) baseline for Orange Pi 4 Pro (DietPi, Armbian, Debian 12/13, Ubuntu 22.04/24.04/26.04).
+
+            ### Quick Install on any running Debian/Ubuntu board
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/BlancoBAM/BlancoPAM/main/scripts/install-flamewm.sh | bash
+            ```
+          files: |
+            flamewm-src/.target/dist/*
+          prerelease: false
+          make_latest: false
