@@ -8,6 +8,16 @@ on:
         required: true
         default: 'os-images-20261208'
         type: string
+      flamewm_release:
+        description: 'GitHub Release tag containing prebuilt flamewm_*_arm64.deb'
+        required: true
+        default: 'flamewm-arm64-latest'
+        type: string
+      install_flamewm:
+        description: 'Install FlameWM + SDDM into the DietPi image'
+        required: true
+        default: true
+        type: boolean
       publish_release:
         description: 'Publish built images as a GitHub Release'
         required: true
@@ -26,12 +36,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up QEMU (ARM64 binfmt)
+        if: ${{ inputs.install_flamewm != false }}
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
       - name: Install tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xz-utils parted dosfstools e2fsprogs
+          sudo apt-get install -y --no-install-recommends xz-utils parted dosfstools e2fsprogs qemu-user-static binfmt-support
 
-      - name: Download DietPi base image
+      - name: Download DietPi base image and FlameWM arm64 .deb
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -40,6 +56,16 @@ jobs:
             -R "${{ github.repository }}" \
             -p "DietPi_OrangePi4Pro-ARMv8-Trixie.img.xz" \
             -D work
+          if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
+            gh release download "${{ inputs.flamewm_release || 'flamewm-arm64-latest' }}" \
+              -R "${{ github.repository }}" \
+              -p "*_arm64.deb" \
+              -D work || {
+                echo "ERROR: Could not download *_arm64.deb from release '${{ inputs.flamewm_release || 'flamewm-arm64-latest' }}'."
+                echo "Run the 'Build FlameWM (ARM64 .deb & Tarball)' workflow first."
+                exit 1
+              }
+          fi
 
       - name: Customize DietPi image
         run: |
@@ -48,11 +74,20 @@ jobs:
           OUT_IMG="out/DietPi_OrangePi4Pro-ARMv8-Trixie-custom.img"
           xz -dc -T0 "$BASE_XZ" > "$OUT_IMG"
 
+          if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
+            # Expand image so DietPi rootfs has room for FlameWM + SDDM + Wayland/X11 deps
+            truncate -s +2048M "$OUT_IMG"
+          fi
+
           LOOP=""
           MNT="/mnt/dietpi"
+          COPIED_QEMU=0
           cleanup() {
             set +e
             sync
+            if [ "$COPIED_QEMU" -eq 1 ] && [ -f "$MNT/usr/bin/qemu-aarch64-static" ]; then
+              sudo rm -f "$MNT/usr/bin/qemu-aarch64-static"
+            fi
             sudo umount -R "$MNT" 2>/dev/null || true
             if [ -n "$LOOP" ]; then
               sudo losetup -d "$LOOP" 2>/dev/null || true
@@ -73,6 +108,18 @@ jobs:
             echo "Could not detect ext4 root partition on $LOOP"
             exit 1
           fi
+
+          if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
+            ROOT_PART_NUM=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v p="$ROOT_PART" '$1==p{print $2; exit}')
+            if [ -n "$ROOT_PART_NUM" ]; then
+              sudo parted -s "$LOOP" resizepart "$ROOT_PART_NUM" 100%
+              sudo partprobe "$LOOP" || true
+              sleep 1
+            fi
+            sudo e2fsck -f -p "$ROOT_PART" || true
+            sudo resize2fs "$ROOT_PART"
+          fi
+
           sudo mount "$ROOT_PART" "$MNT"
           if [ -n "$BOOT_PART" ] && [ "$BOOT_PART" != "$ROOT_PART" ]; then
             sudo mkdir -p "$MNT/boot"
@@ -87,6 +134,47 @@ jobs:
           fi
           if [ -f orangepi4pro.csc ]; then
             sudo cp -v orangepi4pro.csc "$MNT/opt/opi4pro-driverpacks/"
+          fi
+
+          if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
+            DEB_FILE=$(ls -1 work/*_arm64.deb | head -n 1)
+            sudo cp -v "$DEB_FILE" "$MNT/tmp/flamewm.deb"
+
+            if [ ! -e "$MNT/usr/bin/qemu-aarch64-static" ]; then
+              sudo cp /usr/bin/qemu-aarch64-static "$MNT/usr/bin/qemu-aarch64-static"
+              COPIED_QEMU=1
+            fi
+
+            sudo mount --bind /dev "$MNT/dev"
+            sudo mount --bind /dev/pts "$MNT/dev/pts"
+            sudo mount -t proc proc "$MNT/proc"
+            sudo mount -t sysfs sysfs "$MNT/sys"
+
+            HAD_RESOLV=0
+            if [ -e "$MNT/etc/resolv.conf" ] || [ -L "$MNT/etc/resolv.conf" ]; then
+              sudo mv "$MNT/etc/resolv.conf" "$MNT/etc/resolv.conf.bak-ci"
+              HAD_RESOLV=1
+            fi
+            printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' | sudo tee "$MNT/etc/resolv.conf" >/dev/null
+
+            sudo chroot "$MNT" /usr/bin/env DEBIAN_FRONTEND=noninteractive /bin/bash -euxo pipefail -c '
+              apt-get update
+              apt-get install -y --no-install-recommends /tmp/flamewm.deb sddm xwayland
+              mkdir -p /etc/sddm.conf.d
+              cat >/etc/sddm.conf.d/flamewm.conf <<SDDM_EOF
+[Autologin]
+Session=flamewm-wayland.desktop
+SDDM_EOF
+              systemctl enable sddm || true
+              systemctl set-default graphical.target || true
+              apt-get clean
+              rm -rf /var/lib/apt/lists/* /tmp/flamewm.deb
+            '
+
+            sudo rm -f "$MNT/etc/resolv.conf"
+            if [ "$HAD_RESOLV" -eq 1 ]; then
+              sudo mv "$MNT/etc/resolv.conf.bak-ci" "$MNT/etc/resolv.conf"
+            fi
           fi
 
           cleanup
@@ -112,18 +200,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up QEMU (ARM64 binfmt)
+        if: ${{ inputs.install_flamewm != false }}
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
       - name: Install tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            xz-utils parted dosfstools e2fsprogs u-boot-tools device-tree-compiler git
+            xz-utils parted dosfstools e2fsprogs u-boot-tools device-tree-compiler git qemu-user-static binfmt-support
 
       - name: Clone jonas5 overlay repositories
         run: |
           git clone --depth 1 https://github.com/jonas5/Allwinner-A733-kernel.git a733-kernel
           git clone --depth 1 https://github.com/jonas5/orangepi-4pro-armbian.git opi4pro-armbian
 
-      - name: Download Armbian base image
+      - name: Download Armbian base image and FlameWM arm64 .deb
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -132,8 +226,18 @@ jobs:
             -R "${{ github.repository }}" \
             -p "Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98.img.xz" \
             -D work
+          if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
+            gh release download "${{ inputs.flamewm_release || 'flamewm-arm64-latest' }}" \
+              -R "${{ github.repository }}" \
+              -p "*_arm64.deb" \
+              -D work || {
+                echo "ERROR: Could not download *_arm64.deb from release '${{ inputs.flamewm_release || 'flamewm-arm64-latest' }}'."
+                echo "Run the 'Build FlameWM (ARM64 .deb & Tarball)' workflow first."
+                exit 1
+              }
+          fi
 
-      - name: Apply jonas5 overlays to Armbian image
+      - name: Apply jonas5 overlays and FlameWM to Armbian image
         run: |
           set -euo pipefail
           BASE_XZ="work/Armbian_community_26.11.0-trunk.130_Orangepi4pro_resolute_vendor_6.6.98.img.xz"
@@ -141,11 +245,20 @@ jobs:
           OUT_IMG="out/$OUT_NAME"
           xz -dc -T0 "$BASE_XZ" > "$OUT_IMG"
 
+          if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
+            # Expand image so Armbian rootfs has room for FlameWM + SDDM + Wayland/X11 deps
+            truncate -s +2048M "$OUT_IMG"
+          fi
+
           LOOP=""
           MNT="/mnt/armbian"
+          COPIED_QEMU=0
           cleanup() {
             set +e
             sync
+            if [ "$COPIED_QEMU" -eq 1 ] && [ -f "$MNT/usr/bin/qemu-aarch64-static" ]; then
+              sudo rm -f "$MNT/usr/bin/qemu-aarch64-static"
+            fi
             sudo umount -R "$MNT" 2>/dev/null || true
             if [ -n "$LOOP" ]; then
               sudo losetup -d "$LOOP" 2>/dev/null || true
@@ -165,6 +278,18 @@ jobs:
             echo "Could not detect ext4 root partition on $LOOP"
             exit 1
           fi
+
+          if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
+            ROOT_PART_NUM=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v p="$ROOT_PART" '$1==p{print $2; exit}')
+            if [ -n "$ROOT_PART_NUM" ]; then
+              sudo parted -s "$LOOP" resizepart "$ROOT_PART_NUM" 100%
+              sudo partprobe "$LOOP" || true
+              sleep 1
+            fi
+            sudo e2fsck -f -p "$ROOT_PART" || true
+            sudo resize2fs "$ROOT_PART"
+          fi
+
           sudo mount "$ROOT_PART" "$MNT"
           if [ -n "$BOOT_PART" ] && [ "$BOOT_PART" != "$ROOT_PART" ]; then
             sudo mkdir -p "$MNT/boot"
@@ -238,6 +363,48 @@ jobs:
           sudo cp -v opi4pro-wifi-driverpack.tar.gz opi4pro-npu-driverpack.tar.gz "$MNT/opt/opi4pro-driverpacks/"
           if [ -f opi4pro-kali-wifi-ap-driverpack.tar.gz ]; then
             sudo cp -v opi4pro-kali-wifi-ap-driverpack.tar.gz "$MNT/opt/opi4pro-driverpacks/"
+          fi
+
+          # 4. Bake FlameWM + SDDM into Armbian rootfs
+          if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
+            DEB_FILE=$(ls -1 work/*_arm64.deb | head -n 1)
+            sudo cp -v "$DEB_FILE" "$MNT/tmp/flamewm.deb"
+
+            if [ ! -e "$MNT/usr/bin/qemu-aarch64-static" ]; then
+              sudo cp /usr/bin/qemu-aarch64-static "$MNT/usr/bin/qemu-aarch64-static"
+              COPIED_QEMU=1
+            fi
+
+            sudo mount --bind /dev "$MNT/dev"
+            sudo mount --bind /dev/pts "$MNT/dev/pts"
+            sudo mount -t proc proc "$MNT/proc"
+            sudo mount -t sysfs sysfs "$MNT/sys"
+
+            HAD_RESOLV=0
+            if [ -e "$MNT/etc/resolv.conf" ] || [ -L "$MNT/etc/resolv.conf" ]; then
+              sudo mv "$MNT/etc/resolv.conf" "$MNT/etc/resolv.conf.bak-ci"
+              HAD_RESOLV=1
+            fi
+            printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' | sudo tee "$MNT/etc/resolv.conf" >/dev/null
+
+            sudo chroot "$MNT" /usr/bin/env DEBIAN_FRONTEND=noninteractive /bin/bash -euxo pipefail -c '
+              apt-get update
+              apt-get install -y --no-install-recommends /tmp/flamewm.deb sddm xwayland
+              mkdir -p /etc/sddm.conf.d
+              cat >/etc/sddm.conf.d/flamewm.conf <<SDDM_EOF
+[Autologin]
+Session=flamewm-wayland.desktop
+SDDM_EOF
+              systemctl enable sddm || true
+              systemctl set-default graphical.target || true
+              apt-get clean
+              rm -rf /var/lib/apt/lists/* /tmp/flamewm.deb
+            '
+
+            sudo rm -f "$MNT/etc/resolv.conf"
+            if [ "$HAD_RESOLV" -eq 1 ]; then
+              sudo mv "$MNT/etc/resolv.conf.bak-ci" "$MNT/etc/resolv.conf"
+            fi
           fi
 
           cleanup
