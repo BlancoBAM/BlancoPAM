@@ -45,7 +45,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xz-utils parted dosfstools e2fsprogs qemu-user-static binfmt-support
+          sudo apt-get install -y --no-install-recommends xz-utils parted dosfstools e2fsprogs qemu-user-static binfmt-support cloud-guest-utils
 
       - name: Download DietPi base image and FlameWM arm64 .deb
         env:
@@ -110,16 +110,16 @@ jobs:
           fi
 
           if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
-            ROOT_PART_NUM=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v p="$ROOT_PART" '$1==p{print $2; exit}')
-            LAST_PART_NUM=$(lsblk -ln -o PARTN "$LOOP" | awk 'NF' | sort -n | tail -n 1)
+            ROOT_PART_NUM="${ROOT_PART##*p}"
+            LAST_PART=$(lsblk -ln -o PATH,TYPE "$LOOP" | awk '$2=="part"{p=$1} END{print p}')
+            LAST_PART_NUM="${LAST_PART##*p}"
             if [ -n "$ROOT_PART_NUM" ] && [ "$ROOT_PART_NUM" != "$LAST_PART_NUM" ]; then
               # DietPi places a trailing DIETPISETUP FAT partition after rootfs; relocate it to the end
-              LAST_PART=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v n="$LAST_PART_NUM" '$2==n{print $1; exit}')
               P2_SECTORS=$(sudo blockdev --getsz "$LAST_PART")
               sudo dd if="$LAST_PART" of=/tmp/p2.img bs=512 status=none
               sudo parted -s "$LOOP" rm "$LAST_PART_NUM"
               TOTAL_SECTORS=$(sudo blockdev --getsz "$LOOP")
-              P1_END=$((TOTAL_SECTORS - P2_SECTORS - 2048))
+              P1_END=$(( ((TOTAL_SECTORS - P2_SECTORS - 2048) / 2048) * 2048 - 1 ))
               sudo parted -s "$LOOP" unit s resizepart "$ROOT_PART_NUM" "$P1_END"
               P2_START=$((P1_END + 1))
               P2_END=$((P2_START + P2_SECTORS - 1))
@@ -127,9 +127,9 @@ jobs:
               sudo partprobe "$LOOP" || true
               sleep 1
               sudo dd if=/tmp/p2.img of="$LAST_PART" bs=512 status=none
-              rm -f /tmp/p2.img
+              sudo rm -f /tmp/p2.img
             elif [ -n "$ROOT_PART_NUM" ]; then
-              sudo parted -s "$LOOP" resizepart "$ROOT_PART_NUM" 100%
+              sudo growpart "$LOOP" "$ROOT_PART_NUM"
               sudo partprobe "$LOOP" || true
               sleep 1
             fi
@@ -227,7 +227,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            xz-utils parted dosfstools e2fsprogs u-boot-tools device-tree-compiler git qemu-user-static binfmt-support
+            xz-utils parted dosfstools e2fsprogs u-boot-tools device-tree-compiler git qemu-user-static binfmt-support cloud-guest-utils
 
       - name: Clone jonas5 overlay repositories
         run: |
@@ -297,16 +297,16 @@ jobs:
           fi
 
           if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
-            ROOT_PART_NUM=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v p="$ROOT_PART" '$1==p{print $2; exit}')
-            LAST_PART_NUM=$(lsblk -ln -o PARTN "$LOOP" | awk 'NF' | sort -n | tail -n 1)
+            ROOT_PART_NUM="${ROOT_PART##*p}"
+            LAST_PART=$(lsblk -ln -o PATH,TYPE "$LOOP" | awk '$2=="part"{p=$1} END{print p}')
+            LAST_PART_NUM="${LAST_PART##*p}"
             if [ -n "$ROOT_PART_NUM" ] && [ "$ROOT_PART_NUM" != "$LAST_PART_NUM" ]; then
               # DietPi places a trailing DIETPISETUP FAT partition after rootfs; relocate it to the end
-              LAST_PART=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v n="$LAST_PART_NUM" '$2==n{print $1; exit}')
               P2_SECTORS=$(sudo blockdev --getsz "$LAST_PART")
               sudo dd if="$LAST_PART" of=/tmp/p2.img bs=512 status=none
               sudo parted -s "$LOOP" rm "$LAST_PART_NUM"
               TOTAL_SECTORS=$(sudo blockdev --getsz "$LOOP")
-              P1_END=$((TOTAL_SECTORS - P2_SECTORS - 2048))
+              P1_END=$(( ((TOTAL_SECTORS - P2_SECTORS - 2048) / 2048) * 2048 - 1 ))
               sudo parted -s "$LOOP" unit s resizepart "$ROOT_PART_NUM" "$P1_END"
               P2_START=$((P1_END + 1))
               P2_END=$((P2_START + P2_SECTORS - 1))
@@ -314,9 +314,9 @@ jobs:
               sudo partprobe "$LOOP" || true
               sleep 1
               sudo dd if=/tmp/p2.img of="$LAST_PART" bs=512 status=none
-              rm -f /tmp/p2.img
+              sudo rm -f /tmp/p2.img
             elif [ -n "$ROOT_PART_NUM" ]; then
-              sudo parted -s "$LOOP" resizepart "$ROOT_PART_NUM" 100%
+              sudo growpart "$LOOP" "$ROOT_PART_NUM"
               sudo partprobe "$LOOP" || true
               sleep 1
             fi
