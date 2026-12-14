@@ -111,7 +111,24 @@ jobs:
 
           if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
             ROOT_PART_NUM=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v p="$ROOT_PART" '$1==p{print $2; exit}')
-            if [ -n "$ROOT_PART_NUM" ]; then
+            LAST_PART_NUM=$(lsblk -ln -o PARTN "$LOOP" | awk 'NF' | sort -n | tail -n 1)
+            if [ -n "$ROOT_PART_NUM" ] && [ "$ROOT_PART_NUM" != "$LAST_PART_NUM" ]; then
+              # DietPi places a trailing DIETPISETUP FAT partition after rootfs; relocate it to the end
+              LAST_PART=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v n="$LAST_PART_NUM" '$2==n{print $1; exit}')
+              P2_SECTORS=$(sudo blockdev --getsz "$LAST_PART")
+              sudo dd if="$LAST_PART" of=/tmp/p2.img bs=512 status=none
+              sudo parted -s "$LOOP" rm "$LAST_PART_NUM"
+              TOTAL_SECTORS=$(sudo blockdev --getsz "$LOOP")
+              P1_END=$((TOTAL_SECTORS - P2_SECTORS - 2048))
+              sudo parted -s "$LOOP" unit s resizepart "$ROOT_PART_NUM" "$P1_END"
+              P2_START=$((P1_END + 1))
+              P2_END=$((P2_START + P2_SECTORS - 1))
+              sudo parted -s "$LOOP" unit s mkpart primary fat16 "${P2_START}s" "${P2_END}s"
+              sudo partprobe "$LOOP" || true
+              sleep 1
+              sudo dd if=/tmp/p2.img of="$LAST_PART" bs=512 status=none
+              rm -f /tmp/p2.img
+            elif [ -n "$ROOT_PART_NUM" ]; then
               sudo parted -s "$LOOP" resizepart "$ROOT_PART_NUM" 100%
               sudo partprobe "$LOOP" || true
               sleep 1
@@ -122,8 +139,11 @@ jobs:
 
           sudo mount "$ROOT_PART" "$MNT"
           if [ -n "$BOOT_PART" ] && [ "$BOOT_PART" != "$ROOT_PART" ]; then
-            sudo mkdir -p "$MNT/boot"
-            sudo mount "$BOOT_PART" "$MNT/boot"
+            BOOT_LABEL=$(lsblk -no LABEL "$BOOT_PART" 2>/dev/null || true)
+            if [ "$BOOT_LABEL" != "DIETPISETUP" ]; then
+              sudo mkdir -p "$MNT/boot"
+              sudo mount "$BOOT_PART" "$MNT/boot"
+            fi
           fi
 
           # Stage Orange Pi 4 Pro driver packs and board reference files
@@ -278,7 +298,24 @@ jobs:
 
           if [ "${{ inputs.install_flamewm != false }}" = "true" ]; then
             ROOT_PART_NUM=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v p="$ROOT_PART" '$1==p{print $2; exit}')
-            if [ -n "$ROOT_PART_NUM" ]; then
+            LAST_PART_NUM=$(lsblk -ln -o PARTN "$LOOP" | awk 'NF' | sort -n | tail -n 1)
+            if [ -n "$ROOT_PART_NUM" ] && [ "$ROOT_PART_NUM" != "$LAST_PART_NUM" ]; then
+              # DietPi places a trailing DIETPISETUP FAT partition after rootfs; relocate it to the end
+              LAST_PART=$(lsblk -ln -o PATH,PARTN "$LOOP" | awk -v n="$LAST_PART_NUM" '$2==n{print $1; exit}')
+              P2_SECTORS=$(sudo blockdev --getsz "$LAST_PART")
+              sudo dd if="$LAST_PART" of=/tmp/p2.img bs=512 status=none
+              sudo parted -s "$LOOP" rm "$LAST_PART_NUM"
+              TOTAL_SECTORS=$(sudo blockdev --getsz "$LOOP")
+              P1_END=$((TOTAL_SECTORS - P2_SECTORS - 2048))
+              sudo parted -s "$LOOP" unit s resizepart "$ROOT_PART_NUM" "$P1_END"
+              P2_START=$((P1_END + 1))
+              P2_END=$((P2_START + P2_SECTORS - 1))
+              sudo parted -s "$LOOP" unit s mkpart primary fat16 "${P2_START}s" "${P2_END}s"
+              sudo partprobe "$LOOP" || true
+              sleep 1
+              sudo dd if=/tmp/p2.img of="$LAST_PART" bs=512 status=none
+              rm -f /tmp/p2.img
+            elif [ -n "$ROOT_PART_NUM" ]; then
               sudo parted -s "$LOOP" resizepart "$ROOT_PART_NUM" 100%
               sudo partprobe "$LOOP" || true
               sleep 1
@@ -289,8 +326,11 @@ jobs:
 
           sudo mount "$ROOT_PART" "$MNT"
           if [ -n "$BOOT_PART" ] && [ "$BOOT_PART" != "$ROOT_PART" ]; then
-            sudo mkdir -p "$MNT/boot"
-            sudo mount "$BOOT_PART" "$MNT/boot"
+            BOOT_LABEL=$(lsblk -no LABEL "$BOOT_PART" 2>/dev/null || true)
+            if [ "$BOOT_LABEL" != "DIETPISETUP" ]; then
+              sudo mkdir -p "$MNT/boot"
+              sudo mount "$BOOT_PART" "$MNT/boot"
+            fi
           fi
 
           # 1. Apply overlays from jonas5/Allwinner-A733-kernel (boards/orangepi-4-pro)
