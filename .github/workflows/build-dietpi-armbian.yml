@@ -178,6 +178,7 @@ jobs:
             printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' | sudo tee "$MNT/etc/resolv.conf" >/dev/null
 
             sudo chroot "$MNT" /usr/bin/env DEBIAN_FRONTEND=noninteractive /bin/bash -euxo pipefail -c '
+              chmod 1777 /tmp
               apt-get update
               apt-get install -y --no-install-recommends /tmp/flamewm.deb sddm xwayland
               mkdir -p /etc/sddm.conf.d
@@ -425,6 +426,7 @@ jobs:
             printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' | sudo tee "$MNT/etc/resolv.conf" >/dev/null
 
             sudo chroot "$MNT" /usr/bin/env DEBIAN_FRONTEND=noninteractive /bin/bash -euxo pipefail -c '
+              chmod 1777 /tmp
               apt-get update
               apt-get install -y --no-install-recommends /tmp/flamewm.deb sddm xwayland
               mkdir -p /etc/sddm.conf.d
