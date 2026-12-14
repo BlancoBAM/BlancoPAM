@@ -161,10 +161,7 @@ jobs:
               apt-get update
               apt-get install -y --no-install-recommends /tmp/flamewm.deb sddm xwayland
               mkdir -p /etc/sddm.conf.d
-              cat >/etc/sddm.conf.d/flamewm.conf <<SDDM_EOF
-[Autologin]
-Session=flamewm-wayland.desktop
-SDDM_EOF
+              printf '[Autologin]\nSession=flamewm-wayland.desktop\n' >/etc/sddm.conf.d/flamewm.conf
               systemctl enable sddm || true
               systemctl set-default graphical.target || true
               apt-get clean
@@ -391,10 +388,7 @@ SDDM_EOF
               apt-get update
               apt-get install -y --no-install-recommends /tmp/flamewm.deb sddm xwayland
               mkdir -p /etc/sddm.conf.d
-              cat >/etc/sddm.conf.d/flamewm.conf <<SDDM_EOF
-[Autologin]
-Session=flamewm-wayland.desktop
-SDDM_EOF
+              printf '[Autologin]\nSession=flamewm-wayland.desktop\n' >/etc/sddm.conf.d/flamewm.conf
               systemctl enable sddm || true
               systemctl set-default graphical.target || true
               apt-get clean
